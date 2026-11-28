@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Extractor de texto de imágenes</title>
+<style>
+:root{--bg:#f6f6f3;--card:#fff;--ink:#1c1c1a;--muted:#65655f;--line:#cfcfc7;--accent:#1f5fbf;--on:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#212120;--ink:#eeeeea;--muted:#a4a49c;--line:#45453f;--accent:#7fb0ff;--on:#10213d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:680px;margin:0 auto;padding:32px 16px}
+h1{font-size:1.6rem;margin:0 0 4px}
+p{margin:0 0 16px;color:var(--muted)}
+#drop{display:block;border:2px dashed var(--line);border-radius:12px;background:var(--card);padding:28px 16px;text-align:center;cursor:pointer}
+#drop.over,#drop:focus-within{border-color:var(--accent)}
+#file{position:absolute;opacity:0;width:1px;height:1px}
+#preview{display:block;max-width:100%;max-height:320px;margin:0 auto}
+textarea{width:100%;min-height:240px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;resize:vertical}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+button{font:inherit;padding:9px 18px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--on);cursor:pointer}
+select{font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button.sec{background:transparent;color:var(--accent)}
+button:disabled{opacity:.45;cursor:default}
+#status{min-height:1.5em;margin:0 0 8px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Extraer texto de una imagen</h1>
+<p>Sube una foto o captura, arrástrala aquí o pégala con Ctrl+V (⌘V en Mac).</p>
+<label id="drop">
+  <input id="file" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+  <span id="hint">Haz clic para elegir una imagen</span>
+  <img id="preview" alt="Imagen seleccionada" hidden>
+</label>
+<div class="row">
+  <select id="lang" aria-label="Idioma del texto"><option value="spa">Español</option><option value="eng">Inglés</option><option value="spa+eng">Español e inglés</option></select>
+  <button id="go" disabled>Extraer texto</button>
+</div>
+<p id="status" role="status"></p>
+<textarea id="out" aria-label="Texto extraído" placeholder="El texto aparecerá aquí"></textarea>
+<div class="row"><button id="copy" class="sec" disabled>Copiar texto</button></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let image = null, url = null, busy = false;
+
+function setImage(f){
+  if(!f || busy) return;
+  if(!/^image\/(jpeg|png|webp|gif|bmp)$/.test(f.type)){ $("status").textContent = "Formato no compatible. Usa JPG, PNG, WEBP, GIF o BMP."; return; }
+  image = f;
+  if(url) URL.revokeObjectURL(url);
+  url = URL.createObjectURL(f);
+  $("preview").src = url; $("preview").hidden = false; $("hint").hidden = true;
+  $("out").value = ""; $("copy").disabled = true; $("go").disabled = false;
+  $("status").textContent = "Imagen lista.";
+}
+$("file").onchange = e => { setImage(e.target.files[0]); e.target.value = ""; };
+addEventListener("paste", e => {
+  const item = [...e.clipboardData.items].find(i => i.type.startsWith("image/"));
+  if(item){ e.preventDefault(); setImage(item.getAsFile()); }
+});
+addEventListener("dragover", e => { e.preventDefault(); $("drop").classList.add("over"); });
+addEventListener("dragleave", e => { if(!e.relatedTarget) $("drop").classList.remove("over"); });
+addEventListener("drop", e => { e.preventDefault(); $("drop").classList.remove("over"); setImage(e.dataTransfer.files[0]); });
+
+$("go").onclick = async () => {
+  busy = true; $("go").disabled = $("lang").disabled = $("file").disabled = true; $("copy").disabled = true;
+  $("out").value = ""; $("status").textContent = "Preparando (la primera vez tarda un poco)…";
+  let worker;
+  try{
+    worker = await Tesseract.createWorker($("lang").value, 1, {
+      logger: m => { if(m.status === "recognizing text") $("status").textContent = "Leyendo… " + Math.round(m.progress * 100) + "%"; }
+    });
+    const { data } = await worker.recognize(image);
+    $("out").value = data.text.trim();
+    $("status").textContent = $("out").value ? "Listo. Revisa el texto antes de usarlo." : "No se encontró texto en la imagen.";
+  }catch(e){
+    console.error(e);
+    $("status").textContent = "No se pudo leer. Revisa tu conexión a internet y la imagen.";
+  }finally{
+    if(worker) await worker.terminate();
+    busy = false; $("go").disabled = $("lang").disabled = $("file").disabled = false; $("copy").disabled = !$("out").value;
+  }
+};
+$("out").oninput = () => $("copy").disabled = !$("out").value;
+$("copy").onclick = async () => {
+  try{ await navigator.clipboard.writeText($("out").value); $("status").textContent = "Texto copiado."; }
+  catch{ $("out").select(); $("status").textContent = "Texto seleccionado: cópialo con Ctrl+C o ⌘C."; }
+};
+</script>
+</body>
+</html>
